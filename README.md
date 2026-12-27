@@ -3,7 +3,7 @@
 **Autonomous coding agent running sandboxed in the browser.**
 
 [![Live Demo](https://img.shields.io/badge/Launch-WebAgent%20App-0078D4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://isangtao.github.io/WebAgent/WebAgent.html)
-[![Tools](https://img.shields.io/badge/Utilities-AgentCraft%20%26%20Tools-8A2BE2?style=for-the-badge&logo=w3c&logoColor=white)](#-utilities--tools)
+
 
 ---
 
