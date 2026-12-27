@@ -33,14 +33,11 @@ Built by Pi Coding Agent with Qwen4-35B-A3B, **WebAgent** is a single-file, zero
 | Component | Description | Direct Access |
 | :--- | :--- | :--- |
 | **WebAgent Interface** | Core web application | [**Launch WebAgent**](https://isangtao.github.io/WebAgent/WebAgent.html) |
-| **LocalVault** | WebAgent + Qwen3.5-9B bundle (Win/Mac/Linux) | [**8GB**](https://drive.google.com/file/d/18xFlBPZmZJUkbD3aCvq4rEl5aKTbS6CK/view?usp=sharing) |
+| **LocalVault** | WebAgent + Qwen3.5-9B bundle (Win/Mac/Linux) Requires 12GB VRAM | [**8GB**](https://drive.google.com/file/d/18xFlBPZmZJUkbD3aCvq4rEl5aKTbS6CK/view?usp=sharing) |
 
 ---
 
 ## 🖥️ LocalVault
-
-### Requirements & Performance
-* **VRAM:** 12GB for LocalVault9B (RTX GPUs recommended).
 
 ### Setup
 Run the executable from your terminal/command prompt, then open `http://localhost:1234` in Chrome:
