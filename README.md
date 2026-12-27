@@ -9,7 +9,7 @@
 
 ## 📌 Overview
 
-Built by Pi Coding Agent with Qwen4-35B-A3B, **WebAgent** is a minimal, single-file, zero-install autonomous coding agent with a browser-based interface that runs sandboxed—even on air-gapped PCs. Point it to any local AI server for a completely private, cloud-independent, sovereign agentic workflow.
+Built by Pi Coding Agent with Qwen4-35B-A3B, **WebAgent** is a minimal, single-file, zero-install autonomous coding agent with a browser-based interface that runs sandboxed, even on air-gapped PCs. Point it to any local AI server for a completely private, cloud-independent, sovereign agentic workflow.
 
 ### Features
 * **Workspace:**
