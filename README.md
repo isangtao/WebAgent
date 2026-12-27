@@ -40,7 +40,7 @@ Built by Pi Coding Agent with Qwen4-35B-A3B, **WebAgent** is a single-file, zero
 ## 🖥️ LocalVault
 
 ### Setup
-Run the executable from your terminal/command prompt, then open `http://localhost:1234` in Chrome:
+Run the executable from your terminal/command prompt, then open `http://localhost:1234` in your preferred browser:
 
 ```sh
 # Linux / Mac (skip chmod on Windows)
