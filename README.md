@@ -19,6 +19,7 @@ Built by Qwen4-35B-A3B using Pi Coding Agent, **WebAgent** is a minimal, single-
   * read, write, edit, move, delete, and list files
   * web search
   * image intake
+* **Prompt Templates:** Store your favorite prompts in a drop-down list.
 * **Session Control:** Save/restore full sessions.
 
 ### Sandbox & Limitations
