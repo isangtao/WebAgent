@@ -246,10 +246,38 @@ details.think .tbody{padding:6px 12px 10px; white-space:pre-wrap; color:#b9c0d4;
 #mobile-nav button{flex:1; padding:8px}
 #mobile-nav button.on{background:var(--accent2); border-color:var(--accent2); color:#fff}
 
+/* ---------- tab-view switch (header) ---------- */
+#tabs-toggle{display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; font-size:12px; color:var(--muted); white-space:nowrap}
+#tabs-toggle input{position:absolute; opacity:0; pointer-events:none}
+#tabs-toggle .track{
+  width:34px; height:19px; border-radius:20px; background:var(--code);
+  border:1px solid var(--border); position:relative; flex:none;
+  transition:background .15s, border-color .15s;
+}
+#tabs-toggle .track::after{
+  content:''; position:absolute; top:2px; left:2px; width:13px; height:13px;
+  border-radius:50%; background:var(--muted); transition:left .15s, background .15s;
+}
+#tabs-toggle:hover{color:var(--text)}
+#tabs-toggle.on{color:var(--accent)}
+#tabs-toggle.on .track{background:var(--accent2); border-color:var(--accent2)}
+#tabs-toggle.on .track::after{left:17px; background:#fff}
+
+/* forced tab view: same single-column layout as the mobile nav, on any screen size */
+body.force-tabs main{grid-template-columns:1fr; grid-auto-rows:minmax(0,1fr); padding:8px; gap:8px}
+body.force-tabs #col-center{display:contents}
+body.force-tabs #col-split{display:none}
+body.force-tabs .panel{display:none}
+body.force-tabs[data-view="files"] #panel-files{display:flex}
+body.force-tabs[data-view="chat"] #panel-chat{display:flex}
+body.force-tabs[data-view="editor"] #panel-editor{display:flex}
+body.force-tabs #mobile-nav{display:flex}
+
 @media (max-width: 980px){
   main{grid-template-columns:1fr; grid-auto-rows:minmax(0,1fr); padding:8px; gap:8px}
   #col-center{display:contents}
   #col-split{display:none}
+  #tabs-toggle{display:none} /* single-column view is always active — the switch has nothing to toggle */
   .panel{display:none}
   body[data-view="files"] #panel-files{display:flex}
   body[data-view="chat"] #panel-chat{display:flex}
@@ -264,6 +292,7 @@ details.think .tbody{padding:6px 12px 10px; white-space:pre-wrap; color:#b9c0d4;
   main{grid-template-columns:1fr; grid-auto-rows:minmax(0,1fr); padding:8px; gap:8px}
   #col-center{display:contents}
   #col-split{display:none}
+  #tabs-toggle{display:none} /* single-column view is always active — the switch has nothing to toggle */
   .panel{display:none}
   body[data-view="files"] #panel-files{display:flex}
   body[data-view="chat"] #panel-chat{display:flex}
@@ -285,6 +314,11 @@ details.think .tbody{padding:6px 12px 10px; white-space:pre-wrap; color:#b9c0d4;
     <span class="stat opt" id="status-ctx">ctx —</span>
   </div>
   <div class="hbtns">
+    <label id="tabs-toggle" title="Show one panel at a time (tab view) instead of the split view — useful on small / low-resolution screens">
+      <input type="checkbox" id="chk-tabs">
+      <span class="track"></span>
+      <span>🗂 Tabs</span>
+    </label>
     <button id="btn-new" title="Start a new (empty) session">🗋 New</button>
     <button id="btn-session-dl" title="Download session: chat history, files and config">⬇ Session</button>
     <button id="btn-session-restore" title="Restore a previously downloaded session">⬆ Restore</button>
@@ -419,6 +453,149 @@ details.think .tbody{padding:6px 12px 10px; white-space:pre-wrap; color:#b9c0d4;
    WebAgent — a self-contained, single-file coding agent workspace
    ============================================================ */
 
+/* ============================================================
+   ★ DEFAULT SETTINGS & TUNABLE VALUES — EDIT EVERYTHING HERE ★
+   ------------------------------------------------------------
+   All defaults, limits and prompt templates live in this block;
+   the rest of the app reads from these constants. Change values
+   here and nowhere else.
+   ============================================================ */
+
+/* ---------- app identity & file names ---------- */
+const APP_NAME = 'WebAgent';                     // app name written into session files
+const LEGACY_APP_NAME = 'WebPi';                 // old app name, still accepted on restore
+const SESSION_VERSION = 1;                       // version field in downloaded session files
+const PROJECT_ZIP_NAME = 'webagent-project.zip'; // default file name for 📦 ZIP downloads
+const SESSION_FILE_PREFIX = 'webagent-session-'; // prefix of downloaded session file names
+
+/* ---------- model & connection defaults ---------- */
+const DEFAULT_CONFIG = {
+  baseUrl: 'http://192.168.1.207:1234/v1',  // OpenAI-compatible server endpoint
+  api: 'openai-completions',            // API flavor
+  apiKey: 'apiKey',                     // API key (locally any non-empty string works)
+  model: 'qwen4-35b-a3b',               // model id sent to the server
+  contextWindow: 1048576,               // context window size in tokens
+  maxTokens: 262144,                    // max tokens the model may generate per reply
+  temperature: 0.7,
+  extraSystem: ''                       // extra instructions appended to the system prompt
+};
+const CONTEXT_WINDOW_MIN = 1024;        // lowest accepted context-window value
+const TEMPERATURE_MIN = 0;              // temperature clamps used by the settings form
+const TEMPERATURE_MAX = 2;
+
+/* ---------- agent loop & context management ---------- */
+const MAX_AGENT_STEPS = 40;             // safety limit: tool-loop iterations per user turn
+const TOOL_KEEP_FULL = 8;               // most recent tool results kept un-truncated in context
+const TOOL_TRUNCATE_AT = 400;           // older tool results are cut down to this many chars
+const TOOL_RESULT_DISPLAY_MAX = 4000;   // max chars shown in a tool card's result view
+const IMG_KEEP_FULL = 6;                // most recent agent-viewed images kept in context
+const IMG_TOKEN_EST = 1024;             // rough context-budget placeholder for one image part
+
+/* ---------- image attachments & vision ---------- */
+const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','bmp','ico','svg']);
+const MAX_ATTACHMENTS = 8;              // max images attached per chat message
+const MAX_VIEW_IMAGE_BYTES = 15 * 1024 * 1024; // request-size guard for agent-viewed images
+
+/* ---------- web search / fetch tools (opt-in) ---------- */
+const WEB_TOOLS_ENABLED_DEFAULT = false; // web tools start disabled
+const WEB_SEARCH_TIMEOUT = 30000;       // ms before a web_search gives up
+const WEB_FETCH_TIMEOUT = 30000;        // ms before a web_fetch gives up
+const WEB_READER = 'https://r.jina.ai/'; // reader-proxy prefix (CORS-friendly fetching)
+const WEB_SEARCH_DEFAULT_RESULTS = 8;   // results requested when the model omits max_results
+const WEB_SEARCH_MIN_RESULTS = 1;
+const WEB_SEARCH_MAX_RESULTS = 12;      // hard cap on web_search results
+const WEB_FETCH_DEFAULT_CHARS = 20000;  // chars returned when the model omits max_chars
+const WEB_FETCH_MIN_CHARS = 500;
+const WEB_FETCH_MAX_CHARS = 100000;     // hard cap on web_fetch text length
+const WEB_PAGE_MAX_BYTES = 10 * 1024 * 1024; // direct fetch refuses pages larger than this
+
+/* ---------- file import limits ---------- */
+const IMPORT_MAX_FILES = 1000;          // max files collected when importing a folder
+const IMPORT_MAX_DEPTH = 8;             // max folder nesting depth when importing
+
+/* ---------- project-description heuristics ---------- */
+const DESC_STOP_WORDS = new Set([
+  'a','an','the','for','with','and','or','to','of','in','on','at','by','as','is','are','be',
+  'my','our','your','me','we','it','its','this','that','please','just','very','really',
+  'build','make','create','write','develop','implement','add','fix','update','change','remove',
+  'help','show','tell','explain','want','need','like','simple','basic','small','nice','new',
+  'app','application','project','site','website','page','tool','program','code','file','thing',
+  'hello','hi','hey','thanks','thank','can','should','would','could','let','lets','go'
+]);
+const GENERIC_FILE_NAMES = new Set(['index','main','script','app','style','styles','readme','src','test','tests','util','utils','lib','data','tmp','temp','home','start']);
+const PROJECT_WORDS = {
+  html: 'webapp', htm: 'webapp', js: 'javascript', mjs: 'javascript',
+  jsx: 'react', ts: 'typescript', tsx: 'react', css: 'styles', scss: 'styles',
+  py: 'python', md: 'docs', txt: 'notes', json: 'config', yaml: 'config',
+  yml: 'config', sh: 'scripts', rs: 'rust', go: 'golang', java: 'java'
+};
+const DESC_SLUG_MAX_LEN = 48;           // max length of the description slug in file names
+
+/* ---------- UI & layout defaults ---------- */
+const EDITOR_DEFAULT_TAB = 'editor';    // 'editor' or 'preview'
+const SPLIT_DEFAULT_PCT = 51;           // initial left-column width (%) — keep in sync with the --split CSS fallback
+const SPLIT_MIN_PCT = 20;               // splitter drag clamps (%)
+const SPLIT_MAX_PCT = 80;
+const SPLIT_STEP_PCT = 2;               // arrow-key resize step (%)
+const MOBILE_BREAKPOINT_PX = 980;       // at or below this width → single-column layout (keep in sync with the @media rules in the CSS, which also hide the tabs toggle)
+const CHAT_INPUT_MAX_HEIGHT_RATIO = 0.5; // chat box grows up to this fraction of viewport height
+const SCROLL_AUTOSCROLL_PX = 160;       // auto-scroll chat when within this many px of the bottom
+const TOAST_DURATION_MS = 3200;         // how long a toast stays visible
+const EDITOR_SAVE_DEBOUNCE_MS = 450;    // typing → save-to-file debounce
+const AUTOSAVE_DEBOUNCE_MS = 1200;      // mutation → localStorage autosave debounce
+
+/* ---------- localStorage keys ---------- */
+const LS_KEY = 'webagent.session.v1';   // autosaved session (chat + files)
+const LS_CFG = 'webagent.config.v1';    // saved settings
+const LS_SPLIT = 'webagent.split.v1';   // splitter position
+const LS_TABS = 'webagent.tabs.v1';     // forced tab-view switch
+// one-time migration of data saved under the old "webpi" keys:
+const LEGACY_KEY_MAP = [
+  [LS_KEY, 'webpi.session.v2'],
+  [LS_CFG, 'webpi.config.v2'],
+  [LS_SPLIT, 'webpi.split.v1']
+];
+
+/* ---------- prompt templates (📄 Templates menu) ---------- */
+const PROMPT_TEMPLATES = [
+  { label:'🌐 Explainer webpage', desc:'A sophisticated single-file page that explains any topic',
+    text:'Create a self-contained, single-file, responsive webpage that explains everything you know about [add topic here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🧊 3D model webpage', desc:'Single-file page with a realistic 3D model',
+    text:'Create a self-contained, single-file, responsive webpage that has a realistic 3D model of [add details here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🛠️ Interactive tool', desc:'A small web utility — formatter, tester, converter…',
+    text:'Build a self-contained, single-file, responsive web tool that [describe the tool, e.g. a JSON formatter, color picker or regex tester]. Include input validation, error handling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'📊 Data dashboard', desc:'Charts and filters over your dataset',
+    text:'Create a self-contained, single-file, responsive webpage with an interactive dashboard that visualizes [describe the data or dataset]. Include charts with tooltips and legends, filters where useful, and a dark/light theme toggle. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🚀 Landing page', desc:'Hero, features, pricing and contact sections',
+    text:'Create a modern, responsive landing page for [describe the product or project]. Include a hero, features, pricing and contact sections with smooth scrolling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🎮 Browser game', desc:'A polished single-file game with score and controls',
+    text:'Build a polished, self-contained, single-file browser game: [describe the game idea]. Include score tracking, restart and keyboard/mouse controls with attractive visuals. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🔍 Code review', desc:'Find bugs, security and performance issues',
+    text:'Review the following code for bugs, security issues and performance problems, then suggest an improved version:\n\n[paste code here]\n\nExplain each change you recommend.' },
+  { label:'♻️ Refactor code', desc:'Cleaner naming, smaller functions, no duplication',
+    text:'Refactor the following code for clarity and maintainability — better naming, smaller functions and less duplication — while preserving its behavior. Explain what changed and why:\n\n[paste code here]' },
+  { label:'✅ Write unit tests', desc:'Cover edge cases and error paths',
+    text:'Write thorough unit tests for the following [function/module], covering edge cases and error paths. Add a short note explaining what each test verifies:\n\n[paste code here]' },
+  { label:'🐞 Debug help', desc:'Rank likely causes and how to verify them',
+    text:'Help me debug this problem. The expected behavior is [describe expected behavior], but instead [describe actual behavior]. Error messages:\n\n[paste error messages]\n\nList the most likely causes in order of probability and show how to verify each one.' },
+  { label:'⚡ Code generation', desc:'A [language] function/script with comments and examples',
+    text:'Write a [language] script/function that [describe the task]. Include clear comments, error handling and one usage example.' },
+  { label:'🩺 Medical record analysis', desc:'Summarize health records, flag concerns and questions for a clinician',
+    text:'Read the medical document at [file path, e.g. reports/lab-results.txt] and produce a clear, plain-language analysis. Include: a summary of the key findings, any values or statements that fall outside typical ranges (with the reference values you used), possible concerns or patterns across entries, and a list of questions worth asking a healthcare provider. Do not diagnose or recommend treatments — end with a reminder that this is an informational summary, not medical advice.' },
+  { label:'⚖️ Legal document review', desc:'Plain-language breakdown of a contract or agreement',
+    text:'Read the legal document at [file path, e.g. contracts/lease.txt] and explain it in plain language. Cover: what the document is and who the parties are, the key obligations and rights of each party, deadlines and renewal terms, unusual or one-sided clauses, potential risks, and anything that appears to be missing (e.g. termination, dispute resolution). Do not give legal advice — end with a reminder to consult a qualified attorney for anything binding.' },
+  { label:'📔 Journal insights', desc:'Patterns, themes and wellbeing signals across journal entries',
+    text:'Read my journal entries in [file path or folder, e.g. journal/] and reflect back what they reveal. Identify recurring themes, mood and energy patterns over time, coping strategies that seem to help, and any recurring obstacles or loops. Highlight notable quotes or turning points, and suggest gentle, practical reflections or next steps. Be warm and non-judgmental, and note that you are not a therapist.' },
+  { label:'📄 Document summary & insights', desc:'Structured analysis of any report, article or notes file',
+    text:'Read the document at [file path] and give me a structured analysis: an executive summary, the main points with supporting evidence, key facts/figures/quotes, contradictions or gaps, and actionable insights or recommended follow-ups. State your confidence and flag anything you could not verify from the document itself.' },
+  { label:'💰 Financial document analysis', desc:'Review statements, invoices or budgets for clarity and red flags',
+    text:'Read the financial document at [file path, e.g. statements/q3.csv or invoices/2024.txt] and analyze it. Summarize income and expenses (or charges/line items), highlight trends, anomalies, duplicates or errors, upcoming obligations, and anything that looks like a potential overcharge or subscription worth cancelling. Present totals as tables and end with a note that this is informational, not financial advice.' },
+];
+
+/* ============================================================
+   End of defaults block — application code below
+   ============================================================ */
+
 /* ---------------- helpers ---------------- */
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -429,7 +606,7 @@ function toast(msg, isErr){
   t.textContent = msg;
   t.className = 'on' + (isErr === 'warn' ? ' warn' : isErr ? ' err' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.className = '', 3200);
+  toastTimer = setTimeout(() => t.className = '', TOAST_DURATION_MS);
 }
 function downloadBlob(blob, filename){
   const a = document.createElement('a');
@@ -444,22 +621,12 @@ function debounce(fn, ms){
 }
 
 /* ---------------- state ---------------- */
-const DEFAULT_CONFIG = {
-  baseUrl: 'http://localhost:1234/v1',
-  api: 'openai-completions',
-  apiKey: 'apiKey',
-  model: 'qwen4-35b-a3b',
-  contextWindow: 1048576,
-  maxTokens: 262144,
-  temperature: 0.7,
-  extraSystem: ''
-};
 const state = {
   config: { ...DEFAULT_CONFIG },
   messages: [],          // full history: user / assistant / tool messages
   selected: null,        // path of selected file
   lastUsage: null,
-  websearchEnabled: false, // web tools (web_search / web_fetch) are opt-in
+  websearchEnabled: WEB_TOOLS_ENABLED_DEFAULT, // web tools (web_search / web_fetch) are opt-in
   description: ''        // short description of the current project (set on restore / save)
 };
 
@@ -777,7 +944,7 @@ function downloadProjectZip(){
   const files = allFiles(root, '', []);
   if (!files.length){ toast('Project is empty — nothing to zip', true); return; }
   const entries = files.map(f => ({ path: f.path, data: fileBytes(f.node) }));
-  downloadBlob(buildZip(entries), 'webagent-project.zip');
+  downloadBlob(buildZip(entries), PROJECT_ZIP_NAME);
   toast('Zipped ' + files.length + ' file(s)');
 }
 
@@ -912,14 +1079,13 @@ async function importFiles(files, pathResolver){
   if (errors.length)
     toast('Import errors — ' + errors.slice(0, 3).join('; ') + (errors.length > 3 ? ' (+' + (errors.length - 3) + ' more)' : ''), true);
 }
-const IMPORT_MAX_FILES = 1000;
-async function collectEntry(entry, pathParts, out){
+async function collectEntry(entry, pathParts, out){  /* IMPORT_MAX_FILES / IMPORT_MAX_DEPTH: see defaults block */
   if (out.length >= IMPORT_MAX_FILES) return;
   if (entry.isFile){
     const file = await new Promise((res, rej) => entry.file(res, rej));
     file.__importPath = [...pathParts, entry.name];
     out.push(file);
-  } else if (entry.isDirectory && pathParts.length < 8){
+  } else if (entry.isDirectory && pathParts.length < IMPORT_MAX_DEPTH){
     const reader = entry.createReader();
     let batch;
     do {
@@ -974,7 +1140,7 @@ const saveEditor = debounce(() => {
   $('ed-dirty').classList.remove('on');
   scheduleAutosave();
   if ($('preview-wrap').classList.contains('on')) renderPreview();
-}, 450);
+}, EDITOR_SAVE_DEBOUNCE_MS);
 
 function openFile(path, autoTab){
   const n = getNode(path);
@@ -1012,7 +1178,7 @@ function refreshEditor(){
   }
   openFile(state.selected);
 }
-let editorTab = 'editor';
+let editorTab = EDITOR_DEFAULT_TAB;
 function setEditorTab(tab){
   editorTab = tab;
   const preview = tab === 'preview';
@@ -1089,12 +1255,8 @@ function mimeFor(name){
    The agent can also fetch images itself with the view_image tool: the loop
    delivers the picture as a follow-up multimodal user message after the tool
    results (tool messages are text-only in the chat-completions API). */
-const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','bmp','ico','svg']);
 const IMG_DATA_URL_RE = /^data:image\/[a-z0-9.+_-]+;base64,[A-Za-z0-9+/]+={0,2}$/i;
-const MAX_ATTACHMENTS = 8;
-const MAX_VIEW_IMAGE_BYTES = 15 * 1024 * 1024; // request-size guard for agent-viewed images
-const IMG_TOKEN_EST = 1024; // rough context-budget placeholder for one image part
-let pendingAttachments = []; // [{ name, dataUrl }]
+let pendingAttachments = []; // [{ name, dataUrl }]  (IMAGE_EXTS / MAX_ATTACHMENTS / MAX_VIEW_IMAGE_BYTES / IMG_TOKEN_EST: see defaults block)
 
 function isImageFile(name){
   return IMAGE_EXTS.has((String(name).split('.').pop() || '').toLowerCase());
@@ -1350,10 +1512,7 @@ function trimToFit(sysText, msgs){
    the most recent TOOL_KEEP_FULL results intact also keeps the history prefix
    stable between calls, so backend prompt/KV caches can hit.
    Runs once per user turn — never mid-run — to avoid churn inside a tool loop. */
-const TOOL_KEEP_FULL = 8;
-const TOOL_TRUNCATE_AT = 400;
-const IMG_KEEP_FULL = 6; // keep the most recent agent-viewed images intact
-function compactToolResults(){
+function compactToolResults(){  /* TOOL_KEEP_FULL / TOOL_TRUNCATE_AT / IMG_KEEP_FULL: see defaults block */
   const toolIdx = [];
   for (let i = 0; i < state.messages.length; i++) if (state.messages[i].role === 'tool') toolIdx.push(i);
   const keepFrom = toolIdx.length > TOOL_KEEP_FULL ? toolIdx[toolIdx.length - TOOL_KEEP_FULL] : Infinity;
@@ -1559,9 +1718,9 @@ const TOOLS = [
   { type:'function', function:{ name:'move_file', description:'Move (or rename) a file or folder. If destination is an existing folder, the item is moved into it; otherwise it is moved/renamed to the destination path (parent folders are created automatically).',
     parameters:{ type:'object', properties:{ source:{ type:'string' }, destination:{ type:'string' } }, required:['source','destination'] } } },
   { type:'function', function:{ name:'web_search', description:'Search the web (free, no API key). Returns results with title, url and snippet. Use for current events, documentation, or any fact you are unsure about. Follow up with web_fetch to read a result page in full.',
-    parameters:{ type:'object', properties:{ query:{ type:'string', description:'Search query' }, max_results:{ type:'number', description:'Maximum results to return (1-12, default 8)' } }, required:['query'] } } },
+    parameters:{ type:'object', properties:{ query:{ type:'string', description:'Search query' }, max_results:{ type:'number', description:'Maximum results to return (' + WEB_SEARCH_MIN_RESULTS + '-' + WEB_SEARCH_MAX_RESULTS + ', default ' + WEB_SEARCH_DEFAULT_RESULTS + ')' } }, required:['query'] } } },
   { type:'function', function:{ name:'web_fetch', description:'Fetch a URL and return its readable text content (pages are converted to markdown/text). Use after web_search to read a result in full, or to read any documentation URL.',
-    parameters:{ type:'object', properties:{ url:{ type:'string', description:'Full URL to fetch' }, max_chars:{ type:'number', description:'Maximum characters of text to return (default 20000)' } }, required:['url'] } } }
+    parameters:{ type:'object', properties:{ url:{ type:'string', description:'Full URL to fetch' }, max_chars:{ type:'number', description:'Maximum characters of text to return (default ' + WEB_FETCH_DEFAULT_CHARS + ')' } }, required:['url'] } } }
 ];
 const TOOL_NAMES = new Set(TOOLS.map(t => t.function.name));
 /* Web tools are opt-in (off by default): while disabled they are removed from
@@ -1581,10 +1740,7 @@ const toolIcon = name => name === 'view_image' ? '🖼️' : (name === 'web_sear
      search API (both CORS-enabled, keyless) as automatic fallbacks.
    · web_fetch → r.jina.ai reader first (works cross-origin), direct fetch
      as fallback for targets that allow CORS.                            */
-const WEB_SEARCH_TIMEOUT = 30000;
-const WEB_FETCH_TIMEOUT = 30000;
-const WEB_READER = 'https://r.jina.ai/';
-const webErrMsg = e => String((e && e.message) || e);
+const webErrMsg = e => String((e && e.message) || e);  /* WEB_SEARCH_TIMEOUT / WEB_FETCH_TIMEOUT / WEB_READER: see defaults block */
 
 function stripTags(s){
   return String(s || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1760,7 +1916,7 @@ async function webFetch(url){
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const ctype = (res.headers.get('content-type') || '').toLowerCase();
     const len = parseInt(res.headers.get('content-length') || '0', 10);
-    if (len > 10 * 1024 * 1024) throw new Error('page too large (' + Math.round(len / 1048576) + ' MB)');
+    if (len > WEB_PAGE_MAX_BYTES) throw new Error('page too large (' + Math.round(len / 1048576) + ' MB)');
     if (/pdf|image|video|audio|zip|octet-stream|font|executable/.test(ctype)) throw new Error('unsupported content type: ' + (ctype || 'unknown'));
     const raw = await res.text();
     return { via: 'direct', contentType: ctype, text: /html|xml/.test(ctype) ? htmlToText(raw) : raw };
@@ -1855,7 +2011,7 @@ async function executeTool(name, rawArgs){
     case 'web_search': {
       const query = String(args.query || '').trim();
       if (!query) throw new Error('query is required');
-      const limit = Math.max(1, Math.min(12, parseInt(args.max_results, 10) || 8));
+      const limit = Math.max(WEB_SEARCH_MIN_RESULTS, Math.min(WEB_SEARCH_MAX_RESULTS, parseInt(args.max_results, 10) || WEB_SEARCH_DEFAULT_RESULTS));
       const { provider, results, note } = await webSearch(query, limit);
       const out = { ok: true, query, provider, count: results.length, results };
       if (note) out.note = note;
@@ -1867,7 +2023,7 @@ async function executeTool(name, rawArgs){
       if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
       let parsed;
       try { parsed = new URL(url); } catch (e){ throw new Error('Invalid URL: ' + args.url); }
-      const maxChars = Math.max(500, Math.min(100000, parseInt(args.max_chars, 10) || 20000));
+      const maxChars = Math.max(WEB_FETCH_MIN_CHARS, Math.min(WEB_FETCH_MAX_CHARS, parseInt(args.max_chars, 10) || WEB_FETCH_DEFAULT_CHARS));
       const { via, contentType, text } = await webFetch(parsed.href);
       const truncated = text.length > maxChars;
       return {
@@ -1904,7 +2060,7 @@ function parseFallbackToolCalls(text){
 function chatLog(){ return $('chat-log'); }
 function scrollBottom(force){
   const log = chatLog();
-  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < SCROLL_AUTOSCROLL_PX;
   if (force || near) log.scrollTop = log.scrollHeight;
 }
 function addMsgEl(cls){
@@ -2038,7 +2194,7 @@ function finishToolCard(card, result){
   card.classList.toggle('fail', !ok);
   let text;
   try { text = JSON.stringify(result, null, 2); } catch (e){ text = String(result); }
-  if (text.length > 4000) text = text.slice(0, 4000) + '\n… (truncated)';
+  if (text.length > TOOL_RESULT_DISPLAY_MAX) text = text.slice(0, TOOL_RESULT_DISPLAY_MAX) + '\n… (truncated)';
   const det = document.createElement('details');
   det.innerHTML = '<summary>result</summary><pre>' + esc(text) + '</pre>';
   card.appendChild(det);
@@ -2098,49 +2254,15 @@ function setWebsearchEnabled(on, silent){
   if (!silent) toast(state.websearchEnabled ? '🌐 Websearch enabled — the agent may use web_search / web_fetch' : '🌐 Websearch disabled');
 }
 /* The prompt field grows and shrinks automatically with its content
-   (capped at half the viewport height, then scrolls internally) — no
-   manual resizing needed. */
+   (capped at CHAT_INPUT_MAX_HEIGHT_RATIO of the viewport height, then
+   scrolls internally) — no manual resizing needed. */
 function autoResizeChatInput(){
   const input = $('chat-input');
-  const maxH = Math.round(window.innerHeight * 0.5);
+  const maxH = Math.round(window.innerHeight * CHAT_INPUT_MAX_HEIGHT_RATIO);
   input.style.height = 'auto';
   input.style.height = Math.min(maxH, input.scrollHeight) + 'px';
 }
-/* ---------------- prompt templates ---------------- */
-const PROMPT_TEMPLATES = [
-  { label:'🌐 Explainer webpage', desc:'A sophisticated single-file page that explains any topic',
-    text:'Create a self-contained, single-file, responsive webpage that explains everything you know about [add topic here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'🧊 3D model webpage', desc:'Single-file page with a realistic 3D model',
-    text:'Create a self-contained, single-file, responsive webpage that has a realistic 3D model of [add details here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'🛠️ Interactive tool', desc:'A small web utility — formatter, tester, converter…',
-    text:'Build a self-contained, single-file, responsive web tool that [describe the tool, e.g. a JSON formatter, color picker or regex tester]. Include input validation, error handling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'📊 Data dashboard', desc:'Charts and filters over your dataset',
-    text:'Create a self-contained, single-file, responsive webpage with an interactive dashboard that visualizes [describe the data or dataset]. Include charts with tooltips and legends, filters where useful, and a dark/light theme toggle. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'🚀 Landing page', desc:'Hero, features, pricing and contact sections',
-    text:'Create a modern, responsive landing page for [describe the product or project]. Include a hero, features, pricing and contact sections with smooth scrolling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'🎮 Browser game', desc:'A polished single-file game with score and controls',
-    text:'Build a polished, self-contained, single-file browser game: [describe the game idea]. Include score tracking, restart and keyboard/mouse controls with attractive visuals. Use a descriptive, proper-cased single word to name the html file.' },
-  { label:'🔍 Code review', desc:'Find bugs, security and performance issues',
-    text:'Review the following code for bugs, security issues and performance problems, then suggest an improved version:\n\n[paste code here]\n\nExplain each change you recommend.' },
-  { label:'♻️ Refactor code', desc:'Cleaner naming, smaller functions, no duplication',
-    text:'Refactor the following code for clarity and maintainability — better naming, smaller functions and less duplication — while preserving its behavior. Explain what changed and why:\n\n[paste code here]' },
-  { label:'✅ Write unit tests', desc:'Cover edge cases and error paths',
-    text:'Write thorough unit tests for the following [function/module], covering edge cases and error paths. Add a short note explaining what each test verifies:\n\n[paste code here]' },
-  { label:'🐞 Debug help', desc:'Rank likely causes and how to verify them',
-    text:'Help me debug this problem. The expected behavior is [describe expected behavior], but instead [describe actual behavior]. Error messages:\n\n[paste error messages]\n\nList the most likely causes in order of probability and show how to verify each one.' },
-  { label:'⚡ Code generation', desc:'A [language] function/script with comments and examples',
-    text:'Write a [language] script/function that [describe the task]. Include clear comments, error handling and one usage example.' },
-  { label:'🩺 Medical record analysis', desc:'Summarize health records, flag concerns and questions for a clinician',
-    text:'Read the medical document at [file path, e.g. reports/lab-results.txt] and produce a clear, plain-language analysis. Include: a summary of the key findings, any values or statements that fall outside typical ranges (with the reference values you used), possible concerns or patterns across entries, and a list of questions worth asking a healthcare provider. Do not diagnose or recommend treatments — end with a reminder that this is an informational summary, not medical advice.' },
-  { label:'⚖️ Legal document review', desc:'Plain-language breakdown of a contract or agreement',
-    text:'Read the legal document at [file path, e.g. contracts/lease.txt] and explain it in plain language. Cover: what the document is and who the parties are, the key obligations and rights of each party, deadlines and renewal terms, unusual or one-sided clauses, potential risks, and anything that appears to be missing (e.g. termination, dispute resolution). Do not give legal advice — end with a reminder to consult a qualified attorney for anything binding.' },
-  { label:'📔 Journal insights', desc:'Patterns, themes and wellbeing signals across journal entries',
-    text:'Read my journal entries in [file path or folder, e.g. journal/] and reflect back what they reveal. Identify recurring themes, mood and energy patterns over time, coping strategies that seem to help, and any recurring obstacles or loops. Highlight notable quotes or turning points, and suggest gentle, practical reflections or next steps. Be warm and non-judgmental, and note that you are not a therapist.' },
-  { label:'📄 Document summary & insights', desc:'Structured analysis of any report, article or notes file',
-    text:'Read the document at [file path] and give me a structured analysis: an executive summary, the main points with supporting evidence, key facts/figures/quotes, contradictions or gaps, and actionable insights or recommended follow-ups. State your confidence and flag anything you could not verify from the document itself.' },
-  { label:'💰 Financial document analysis', desc:'Review statements, invoices or budgets for clarity and red flags',
-    text:'Read the financial document at [file path, e.g. statements/q3.csv or invoices/2024.txt] and analyze it. Summarize income and expenses (or charges/line items), highlight trends, anomalies, duplicates or errors, upcoming obligations, and anything that looks like a potential overcharge or subscription worth cancelling. Present totals as tables and end with a note that this is informational, not financial advice.' },
-];
+/* prompt templates: see PROMPT_TEMPLATES in the defaults block at the top of this file */
 
 function insertPromptTemplate(t){
   const input = $('chat-input');
@@ -2160,6 +2282,18 @@ function insertPromptTemplate(t){
 function openTplMenu(){
   $('tpl-menu').classList.add('on');
   $('btn-templates').setAttribute('aria-expanded', 'true');
+  fitTplMenu();
+}
+// The dropdown opens upwards inside the chat panel (which has overflow:hidden),
+// so on short screens its top can be cut off. Clamp its height to the space
+// actually available above the button within the panel.
+function fitTplMenu(){
+  const menu = $('tpl-menu');
+  if (!menu.classList.contains('on')) return;
+  menu.style.maxHeight = ''; // start from the CSS default (min(60vh, 430px))
+  const avail = $('btn-templates').getBoundingClientRect().top
+    - $('panel-chat').getBoundingClientRect().top - 16; // menu gap + breathing room
+  if (avail >= 100) menu.style.maxHeight = Math.floor(avail) + 'px';
 }
 function closeTplMenu(){
   $('tpl-menu').classList.remove('on');
@@ -2223,10 +2357,9 @@ async function runAgentLoop(){
   updateRunUI();
   compactToolResults(); // truncate stale tool output once per user turn, before building the request
   abortCtrl = new AbortController();
-  const MAX_STEPS = 40;
   let finished = false;
   try {
-    for (let step = 1; step <= MAX_STEPS; step++){
+    for (let step = 1; step <= MAX_AGENT_STEPS; step++){
       $('run-step').textContent = '(step ' + step + ')';
       const sysText = getSystemPrompt();
       const { messages: hist, overflow } = trimToFit(sysText, state.messages);
@@ -2316,7 +2449,7 @@ async function runAgentLoop(){
       finished = true;
       break;
     }
-    if (!finished && agentRunning) renderSystemNote('⚠ Stopped after ' + MAX_STEPS + ' agent steps (safety limit).');
+    if (!finished && agentRunning) renderSystemNote('⚠ Stopped after ' + MAX_AGENT_STEPS + ' agent steps (safety limit).');
   } catch (err){
     if (err && err.name === 'AbortError'){
       renderSystemNote('Generation stopped by user.');
@@ -2354,7 +2487,7 @@ function fmtNum(n){
 function openSettings(){
   const c = state.config;
   $('cfg-baseurl').value = c.baseUrl;
-  $('cfg-api').value = c.api || 'openai-completions';
+  $('cfg-api').value = c.api || DEFAULT_CONFIG.api;
   $('cfg-apikey').value = c.apiKey;
   $('cfg-model').value = c.model;
   $('cfg-ctxwin').value = c.contextWindow;
@@ -2379,9 +2512,9 @@ function readSettingsForm(){
   c.api = $('cfg-api').value;
   c.apiKey = $('cfg-apikey').value;
   c.model = $('cfg-model').value.trim();
-  c.contextWindow = Math.max(1024, parseInt($('cfg-ctxwin').value, 10) || DEFAULT_CONFIG.contextWindow);
+  c.contextWindow = Math.max(CONTEXT_WINDOW_MIN, parseInt($('cfg-ctxwin').value, 10) || DEFAULT_CONFIG.contextWindow);
   c.maxTokens = Math.max(1, Math.min(parseInt($('cfg-maxtok').value, 10) || DEFAULT_CONFIG.maxTokens, c.contextWindow));
-  c.temperature = Math.min(2, Math.max(0, parseFloat($('cfg-temp').value) || 0));
+  c.temperature = Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, parseFloat($('cfg-temp').value) || 0));
   c.extraSystem = $('cfg-sys').value;
 }
 async function testConnection(){
@@ -2438,21 +2571,7 @@ function folderOrFileFromJSON(j){
   return f;
 }
 /* ---------------- project description ---------------- */
-const DESC_STOP_WORDS = new Set([
-  'a','an','the','for','with','and','or','to','of','in','on','at','by','as','is','are','be',
-  'my','our','your','me','we','it','its','this','that','please','just','very','really',
-  'build','make','create','write','develop','implement','add','fix','update','change','remove',
-  'help','show','tell','explain','want','need','like','simple','basic','small','nice','new',
-  'app','application','project','site','website','page','tool','program','code','file','thing',
-  'hello','hi','hey','thanks','thank','can','should','would','could','let','lets','go'
-]);
-const GENERIC_FILE_NAMES = new Set(['index','main','script','app','style','styles','readme','src','test','tests','util','utils','lib','data','tmp','temp','home','start']);
-const PROJECT_WORDS = {
-  html: 'webapp', htm: 'webapp', js: 'javascript', mjs: 'javascript',
-  jsx: 'react', ts: 'typescript', tsx: 'react', css: 'styles', scss: 'styles',
-  py: 'python', md: 'docs', txt: 'notes', json: 'config', yaml: 'config',
-  yml: 'config', sh: 'scripts', rs: 'rust', go: 'golang', java: 'java'
-};
+/* heuristics (DESC_STOP_WORDS / GENERIC_FILE_NAMES / PROJECT_WORDS): see defaults block */
 function describeProject(){
   const files = allFiles(root, '', []);
   // 1) most descriptive file name (skip generic names like index/main/app)
@@ -2482,14 +2601,14 @@ function describeProject(){
   return PROJECT_WORDS[topExt] || topExt;
 }
 function descSlug(desc){
-  return String(desc || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return String(desc || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, DESC_SLUG_MAX_LEN);
 }
 
 function downloadSession(){
   const description = describeProject();
   const data = {
-    app: 'WebAgent',
-    version: 1,
+    app: APP_NAME,
+    version: SESSION_VERSION,
     savedAt: new Date().toISOString(),
     description,
     config: state.config,
@@ -2498,14 +2617,14 @@ function downloadSession(){
   };
   const stamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '');
   const slug = descSlug(description);
-  const filename = 'webagent-session-' + stamp + (slug ? '-' + slug : '') + '.json';
+  const filename = SESSION_FILE_PREFIX + stamp + (slug ? '-' + slug : '') + '.json';
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), filename);
   toast('Session downloaded — ' + description);
 }
 function restoreSessionFromText(text, filename){
   let data;
   try { data = JSON.parse(text); } catch (e){ toast('Not valid JSON: ' + e.message, true); return; }
-  if (!data || (data.app !== 'WebAgent' && data.app !== 'WebPi')){ toast('Not a WebAgent session file', true); return; }
+  if (!data || (data.app !== APP_NAME && data.app !== LEGACY_APP_NAME)){ toast('Not a WebAgent session file', true); return; }
   try {
     state.config = { ...DEFAULT_CONFIG, ...(data.config || {}) };
     state.messages = Array.isArray(data.messages) ? data.messages : [];
@@ -2526,8 +2645,7 @@ function restoreSessionFromText(text, filename){
 }
 
 /* ---------------- local persistence (autosave) ---------------- */
-const LS_KEY = 'webagent.session.v1';
-const LS_CFG = 'webagent.config.v1';
+/* storage keys (LS_KEY / LS_CFG / LS_SPLIT / LS_TABS): see defaults block */
 function saveConfigLocal(){
   try { localStorage.setItem(LS_CFG, JSON.stringify(state.config)); } catch (e){}
 }
@@ -2538,7 +2656,7 @@ const scheduleAutosave = debounce(() => {
     }));
   } catch (e){}
   updateStatus();
-}, 1200);
+}, AUTOSAVE_DEBOUNCE_MS);
 function loadLocal(){
   try {
     const cfg = JSON.parse(localStorage.getItem(LS_CFG) || 'null');
@@ -2567,11 +2685,10 @@ function newSession(){
 }
 
 /* ---------------- resizable column split ---------------- */
-const LS_SPLIT = 'webagent.split.v1';
 function migrateLegacyKeys(){
-  // one-time move of data saved under the old "webpi" keys
+  // one-time move of data saved under the old "webpi" keys (mapping: LEGACY_KEY_MAP in the defaults block)
   try {
-    for (const [newK, oldK] of [[LS_KEY, 'webpi.session.v2'], [LS_CFG, 'webpi.config.v2'], [LS_SPLIT, 'webpi.split.v1']]){
+    for (const [newK, oldK] of LEGACY_KEY_MAP){
       if (localStorage.getItem(newK) == null){
         const v = localStorage.getItem(oldK);
         if (v != null) localStorage.setItem(newK, v);
@@ -2579,9 +2696,9 @@ function migrateLegacyKeys(){
     }
   } catch (e){}
 }
-let splitPct = 51;
+let splitPct = SPLIT_DEFAULT_PCT;
 function applySplit(pct, persist){
-  splitPct = Math.min(80, Math.max(20, pct));
+  splitPct = Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, pct));
   document.documentElement.style.setProperty('--split', splitPct + '%');
   if (persist){
     try { localStorage.setItem(LS_SPLIT, String(splitPct)); } catch (e){}
@@ -2612,25 +2729,46 @@ function initSplitter(){
   };
   split.addEventListener('pointerup', endDrag);
   split.addEventListener('pointercancel', endDrag);
-  split.addEventListener('dblclick', () => applySplit(51, true));
+  split.addEventListener('dblclick', () => applySplit(SPLIT_DEFAULT_PCT, true));
   split.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight'){
       e.preventDefault();
-      applySplit(splitPct + (e.key === 'ArrowRight' ? 2 : -2), true);
+      applySplit(splitPct + (e.key === 'ArrowRight' ? SPLIT_STEP_PCT : -SPLIT_STEP_PCT), true);
     }
   });
   try {
     const saved = parseFloat(localStorage.getItem(LS_SPLIT));
     if (!isNaN(saved)) applySplit(saved, false);
+    else applySplit(SPLIT_DEFAULT_PCT, false); // no saved position → apply the default explicitly
   } catch (e){}
 }
 
 /* ---------------- wire up UI ---------------- */
 // true when the single-column mobile layout is active:
-// narrow screens, or full-size screens held vertically (portrait)
+// tab view forced via the header switch, narrow screens, or full-size
+// screens held vertically (portrait)
 function isMobileLayout(){
-  return window.innerWidth <= 980 ||
-    (window.matchMedia && window.matchMedia('(orientation: portrait) and (min-width: 981px)').matches);
+  return document.body.classList.contains('force-tabs') ||
+    window.innerWidth <= MOBILE_BREAKPOINT_PX ||
+    (window.matchMedia && window.matchMedia('(orientation: portrait) and (min-width: ' + (MOBILE_BREAKPOINT_PX + 1) + 'px)').matches);
+}
+// header switch: force the tab view (single panel + bottom nav) on any screen size
+function initTabsToggle(){
+  const chk = $('chk-tabs');
+  const label = $('tabs-toggle');
+  let forced = false;
+  try { forced = localStorage.getItem(LS_TABS) === '1'; } catch (e){}
+  chk.checked = forced;
+  label.classList.toggle('on', forced);
+  document.body.classList.toggle('force-tabs', forced);
+  chk.addEventListener('change', () => {
+    const on = chk.checked;
+    try { localStorage.setItem(LS_TABS, on ? '1' : '0'); } catch (e){}
+    document.body.classList.toggle('force-tabs', on);
+    label.classList.toggle('on', on);
+    autoResizeChatInput(); // panel sizes changed — re-fit the chat input
+    fitTplMenu();          // …and the open template dropdown, if any
+  });
 }
 function setView(v){
   document.body.dataset.view = v;
@@ -2638,6 +2776,9 @@ function setView(v){
 }
 function init(){
   migrateLegacyKeys();
+
+  // tab-view switch (header)
+  initTabsToggle();
 
   // mobile nav
   document.querySelectorAll('#mobile-nav button').forEach(b =>
@@ -2704,11 +2845,11 @@ function init(){
   });
   // auto-grow with content (capped at half the viewport, then scrolls internally)
   input.addEventListener('input', autoResizeChatInput);
-  window.addEventListener('resize', autoResizeChatInput);
+  window.addEventListener('resize', () => { autoResizeChatInput(); fitTplMenu(); });
 
   // websearch opt-in switch (next to the send button)
   $('chk-websearch').addEventListener('change', e => setWebsearchEnabled(e.target.checked));
-  setWebsearchEnabled(false, true); // disabled by default
+  setWebsearchEnabled(WEB_TOOLS_ENABLED_DEFAULT, true); // default from the settings block
 
   // prompt templates dropdown
   initPromptTemplates();
