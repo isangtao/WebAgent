@@ -45,7 +45,7 @@ Run the executable from your terminal/command prompt, then open `http://localhos
 
 ```sh
 # Linux / Mac (skip chmod on Windows)
-chmod +x LocalVault4B.exe
+chmod +x LocalVault9B.exe
 ./LocalVault4B.exe
 ```
 
