@@ -1166,9 +1166,9 @@ function openFile(path, autoTab){
   $('ed-dirty').classList.remove('on');
   for (const id of ['btn-ed-download', 'btn-ed-copy', 'btn-ed-open']) $(id).disabled = false;
   renderTree();
-  // opening from the tree: html files jump straight to preview, everything else to edit mode.
+  // opening from the tree: html files and images jump straight to preview, everything else to edit mode.
   // programmatic refreshes (refreshEditor, new file) keep the currently active tab.
-  const tab = autoTab === 'auto' ? ((ext === 'html' || ext === 'htm') ? 'preview' : 'editor') : editorTab;
+  const tab = autoTab === 'auto' ? ((ext === 'html' || ext === 'htm' || isImageFile(n.name)) ? 'preview' : 'editor') : editorTab;
   setEditorTab(tab); // render the requested tab
   if (isMobileLayout()) setView('editor');
 }
