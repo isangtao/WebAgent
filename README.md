@@ -34,7 +34,7 @@ Built by Qwen4-35B-A3B using Pi Coding Agent, **WebAgent** is a minimal, single-
 | Component | Description | Direct Access |
 | :--- | :--- | :--- |
 | **WebAgent Interface** | Core web application | [**Launch WebAgent**](https://isangtao.github.io/WebAgent/WebAgent.html) |
-| **LocalVault** | WebAgent + Qwen3.5-9B bundle (Win/Mac/Linux) Requires 12GB VRAM | [**8GB**](https://drive.google.com/file/d/1bd2UC1G7H3o22ECkf-LgVbl69qBquyfl/view?usp=sharing) |
+| **LocalVault** | WebAgent + Qwen3.5-9B bundle (Win/Mac/Linux) Requires 12GB VRAM | [**8GB**](https://drive.google.com/file/d/1BAGilwRlUNq-hUvak2YOhACPoqCppUFr/view?usp=sharing) |
 
 ---
 
