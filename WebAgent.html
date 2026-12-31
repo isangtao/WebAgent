@@ -4,6 +4,154 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
+
+<script>
+'use strict';
+/* ============================================================
+   ★ DEFAULT SETTINGS & TUNABLE VALUES — EDIT EVERYTHING HERE ★
+   ------------------------------------------------------------
+   This script sits at the very top of the document (in <head>) so the
+   knobs are the first thing you see when editing the file.
+   All defaults, limits and prompt templates live in this block;
+   the rest of the app reads from these constants. Change values
+   here and nowhere else.
+   ============================================================ */
+
+/* ---------- app identity & file names ---------- */
+const APP_NAME = 'WebAgent';                     // app name written into session files
+const LEGACY_APP_NAME = 'WebPi';                 // old app name, still accepted on restore
+const SESSION_VERSION = 1;                       // version field in downloaded session files
+const PROJECT_ZIP_NAME = 'webagent-project.zip'; // default file name for 📦 ZIP downloads
+const SESSION_FILE_PREFIX = 'webagent-session-'; // prefix of downloaded session file names
+
+/* ---------- model & connection defaults ---------- */
+const DEFAULT_CONFIG = {
+  baseUrl: 'http://localhost:1234/v1',  // OpenAI-compatible server endpoint
+  api: 'openai-completions',            // API flavor
+  apiKey: 'apiKey',                     // API key (locally any non-empty string works)
+  model: 'qwen4-35b-a3b',               // model id sent to the server
+  contextWindow: 1048576,               // context window size in tokens
+  maxTokens: 262144,                    // max tokens the model may generate per reply
+  temperature: 0.7,
+  extraSystem: ''                       // extra instructions appended to the system prompt
+};
+const CONTEXT_WINDOW_MIN = 1024;        // lowest accepted context-window value
+const TEMPERATURE_MIN = 0;              // temperature clamps used by the settings form
+const TEMPERATURE_MAX = 2;
+
+/* ---------- agent loop & context management ---------- */
+const MAX_AGENT_STEPS = 40;             // safety limit: tool-loop iterations per user turn
+const TOOL_KEEP_FULL = 8;               // most recent tool results kept un-truncated in context
+const TOOL_TRUNCATE_AT = 400;           // older tool results are cut down to this many chars
+const TOOL_RESULT_DISPLAY_MAX = 4000;   // max chars shown in a tool card's result view
+const IMG_KEEP_FULL = 6;                // most recent agent-viewed images kept in context
+const IMG_TOKEN_EST = 1024;             // rough context-budget placeholder for one image part
+
+/* ---------- image attachments & vision ---------- */
+const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','bmp','ico','svg']);
+const MAX_ATTACHMENTS = 8;              // max images attached per chat message
+const MAX_VIEW_IMAGE_BYTES = 15 * 1024 * 1024; // request-size guard for agent-viewed images
+
+/* ---------- web search / fetch tools (opt-in) ---------- */
+const WEB_TOOLS_ENABLED_DEFAULT = false; // web tools start disabled
+const WEB_SEARCH_TIMEOUT = 30000;       // ms before a web_search gives up
+const WEB_FETCH_TIMEOUT = 30000;        // ms before a web_fetch gives up
+const WEB_READER = 'https://r.jina.ai/'; // reader-proxy prefix (CORS-friendly fetching)
+const WEB_SEARCH_DEFAULT_RESULTS = 8;   // results requested when the model omits max_results
+const WEB_SEARCH_MIN_RESULTS = 1;
+const WEB_SEARCH_MAX_RESULTS = 12;      // hard cap on web_search results
+const WEB_FETCH_DEFAULT_CHARS = 20000;  // chars returned when the model omits max_chars
+const WEB_FETCH_MIN_CHARS = 500;
+const WEB_FETCH_MAX_CHARS = 100000;     // hard cap on web_fetch text length
+const WEB_PAGE_MAX_BYTES = 10 * 1024 * 1024; // direct fetch refuses pages larger than this
+
+/* ---------- file import limits ---------- */
+const IMPORT_MAX_FILES = 1000;          // max files collected when importing a folder
+const IMPORT_MAX_DEPTH = 8;             // max folder nesting depth when importing
+
+/* ---------- project-description heuristics ---------- */
+const DESC_STOP_WORDS = new Set([
+  'a','an','the','for','with','and','or','to','of','in','on','at','by','as','is','are','be',
+  'my','our','your','me','we','it','its','this','that','please','just','very','really',
+  'build','make','create','write','develop','implement','add','fix','update','change','remove',
+  'help','show','tell','explain','want','need','like','simple','basic','small','nice','new',
+  'app','application','project','site','website','page','tool','program','code','file','thing',
+  'hello','hi','hey','thanks','thank','can','should','would','could','let','lets','go'
+]);
+const GENERIC_FILE_NAMES = new Set(['index','main','script','app','style','styles','readme','src','test','tests','util','utils','lib','data','tmp','temp','home','start']);
+const PROJECT_WORDS = {
+  html: 'webapp', htm: 'webapp', js: 'javascript', mjs: 'javascript',
+  jsx: 'react', ts: 'typescript', tsx: 'react', css: 'styles', scss: 'styles',
+  py: 'python', md: 'docs', txt: 'notes', json: 'config', yaml: 'config',
+  yml: 'config', sh: 'scripts', rs: 'rust', go: 'golang', java: 'java'
+};
+const DESC_SLUG_MAX_LEN = 48;           // max length of the description slug in file names
+
+/* ---------- UI & layout defaults ---------- */
+const EDITOR_DEFAULT_TAB = 'editor';    // 'editor' or 'preview'
+const SPLIT_DEFAULT_PCT = 51;           // initial left-column width (%) — keep in sync with the --split CSS fallback
+const SPLIT_MIN_PCT = 20;               // splitter drag clamps (%)
+const SPLIT_MAX_PCT = 80;
+const SPLIT_STEP_PCT = 2;               // arrow-key resize step (%)
+const MOBILE_BREAKPOINT_PX = 980;       // at or below this width → single-column layout (keep in sync with the @media rules in the CSS, which also hide the tabs toggle)
+const CHAT_INPUT_MAX_HEIGHT_RATIO = 0.5; // chat box grows up to this fraction of viewport height
+const SCROLL_AUTOSCROLL_PX = 160;       // auto-scroll chat when within this many px of the bottom
+const TOAST_DURATION_MS = 3200;         // how long a toast stays visible
+const EDITOR_SAVE_DEBOUNCE_MS = 450;    // typing → save-to-file debounce
+const AUTOSAVE_DEBOUNCE_MS = 1200;      // mutation → localStorage autosave debounce
+
+/* ---------- localStorage keys ---------- */
+const LS_KEY = 'webagent.session.v1';   // autosaved session (chat + files)
+const LS_CFG = 'webagent.config.v1';    // saved settings
+const LS_SPLIT = 'webagent.split.v1';   // splitter position
+const LS_TABS = 'webagent.tabs.v1';     // forced tab-view switch
+// one-time migration of data saved under the old "webpi" keys:
+const LEGACY_KEY_MAP = [
+  [LS_KEY, 'webpi.session.v2'],
+  [LS_CFG, 'webpi.config.v2'],
+  [LS_SPLIT, 'webpi.split.v1']
+];
+
+/* ---------- prompt templates (📄 Templates menu) ---------- */
+const PROMPT_TEMPLATES = [
+  { label:'🌐 Explainer webpage', desc:'A sophisticated single-file page that explains any topic',
+    text:'Create a self-contained, single-file, responsive webpage that explains everything you know about [add topic here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🧊 3D model webpage', desc:'Single-file page with a realistic 3D model',
+    text:'Create a self-contained, single-file, responsive webpage that has a realistic 3D model of [add details here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🛠️ Interactive tool', desc:'A small web utility — formatter, tester, converter…',
+    text:'Build a self-contained, single-file, responsive web tool that [describe the tool, e.g. a JSON formatter, color picker or regex tester]. Include input validation, error handling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'📊 Data dashboard', desc:'Charts and filters over your dataset',
+    text:'Create a self-contained, single-file, responsive webpage with an interactive dashboard that visualizes [describe the data or dataset]. Include charts with tooltips and legends, filters where useful, and a dark/light theme toggle. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🚀 Landing page', desc:'Hero, features, pricing and contact sections',
+    text:'Create a modern, responsive landing page for [describe the product or project]. Include a hero, features, pricing and contact sections with smooth scrolling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🎮 Browser game', desc:'A polished single-file game with score and controls',
+    text:'Build a polished, self-contained, single-file browser game: [describe the game idea]. Include score tracking, restart and keyboard/mouse controls with attractive visuals. Use a descriptive, proper-cased single word to name the HTML file.' },
+  { label:'🔍 Code review', desc:'Find bugs, security and performance issues',
+    text:'Review the following code for bugs, security issues and performance problems, then suggest an improved version:\n\n[paste code here]\n\nExplain each change you recommend.' },
+  { label:'♻️ Refactor code', desc:'Cleaner naming, smaller functions, no duplication',
+    text:'Refactor the following code for clarity and maintainability — better naming, smaller functions and less duplication — while preserving its behavior. Explain what changed and why:\n\n[paste code here]' },
+  { label:'✅ Write unit tests', desc:'Cover edge cases and error paths',
+    text:'Write thorough unit tests for the following [function/module], covering edge cases and error paths. Add a short note explaining what each test verifies:\n\n[paste code here]' },
+  { label:'🐞 Debug help', desc:'Rank likely causes and how to verify them',
+    text:'Help me debug this problem. The expected behavior is [describe expected behavior], but instead [describe actual behavior]. Error messages:\n\n[paste error messages]\n\nList the most likely causes in order of probability and show how to verify each one.' },
+  { label:'⚡ Code generation', desc:'A [language] function/script with comments and examples',
+    text:'Write a [language] script/function that [describe the task]. Include clear comments, error handling and one usage example.' },
+  { label:'🩺 Medical record analysis', desc:'Summarize health records, flag concerns and questions for a clinician',
+    text:'Read the medical document at [file path, e.g. reports/lab-results.txt] and produce a clear, plain-language analysis. Include: a summary of the key findings, any values or statements that fall outside typical ranges (with the reference values you used), possible concerns or patterns across entries, and a list of questions worth asking a healthcare provider. Do not diagnose or recommend treatments — end with a reminder that this is an informational summary, not medical advice.' },
+  { label:'⚖️ Legal document review', desc:'Plain-language breakdown of a contract or agreement',
+    text:'Read the legal document at [file path, e.g. contracts/lease.txt] and explain it in plain language. Cover: what the document is and who the parties are, the key obligations and rights of each party, deadlines and renewal terms, unusual or one-sided clauses, potential risks, and anything that appears to be missing (e.g. termination, dispute resolution). Do not give legal advice — end with a reminder to consult a qualified attorney for anything binding.' },
+  { label:'📔 Journal insights', desc:'Patterns, themes and wellbeing signals across journal entries',
+    text:'Read my journal entries in [file path or folder, e.g. journal/] and reflect back what they reveal. Identify recurring themes, mood and energy patterns over time, coping strategies that seem to help, and any recurring obstacles or loops. Highlight notable quotes or turning points, and suggest gentle, practical reflections or next steps. Be warm and non-judgmental, and note that you are not a therapist.' },
+  { label:'📄 Document summary & insights', desc:'Structured analysis of any report, article or notes file',
+    text:'Read the document at [file path] and give me a structured analysis: an executive summary, the main points with supporting evidence, key facts/figures/quotes, contradictions or gaps, and actionable insights or recommended follow-ups. State your confidence and flag anything you could not verify from the document itself.' },
+  { label:'💰 Financial document analysis', desc:'Review statements, invoices or budgets for clarity and red flags',
+    text:'Read the financial document at [file path, e.g. statements/q3.csv or invoices/2024.txt] and analyze it. Summarize income and expenses (or charges/line items), highlight trends, anomalies, duplicates or errors, upcoming obligations, and anything that looks like a potential overcharge or subscription worth cancelling. Present totals as tables and end with a note that this is informational, not financial advice.' },
+];
+
+/* ============================================================
+   End of defaults block — application code below
+   ============================================================ */
+</script>
 <title>WebAgent — in-browser coding agent</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23151a26'/%3E%3Cg fill='none' stroke='%237aa2ff' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='16' cy='16' r='11'/%3E%3Ccircle cx='16' cy='16' r='7.2'/%3E%3Ccircle cx='16' cy='16' r='3.4'/%3E%3Cpath d='M16 4v24M4 16h24M7.5 7.5l17 17M24.5 7.5l-17 17'/%3E%3C/g%3E%3Ccircle cx='16' cy='16' r='1.9' fill='%237aa2ff'/%3E%3C/svg%3E">
 <style>
@@ -233,7 +381,7 @@ details.think .tbody{padding:6px 12px 10px; white-space:pre-wrap; color:#b9c0d4;
 
 /* ---------- toast ---------- */
 #toast{
-  position:fixed; bottom:18px; left:50%; transform:translateX(-50%) translateY(20px);
+  position:fixed; top:18px; left:50%; transform:translateX(-50%) translateY(-20px);
   background:#232c44; border:1px solid var(--accent2); color:#fff; padding:8px 16px;
   border-radius:9px; font-size:13px; opacity:0; pointer-events:none; transition:.25s; z-index:99; max-width:90vw;
 }
@@ -453,148 +601,9 @@ body.force-tabs #mobile-nav{display:flex}
    WebAgent — a self-contained, single-file coding agent workspace
    ============================================================ */
 
-/* ============================================================
-   ★ DEFAULT SETTINGS & TUNABLE VALUES — EDIT EVERYTHING HERE ★
-   ------------------------------------------------------------
-   All defaults, limits and prompt templates live in this block;
-   the rest of the app reads from these constants. Change values
-   here and nowhere else.
-   ============================================================ */
-
-/* ---------- app identity & file names ---------- */
-const APP_NAME = 'WebAgent';                     // app name written into session files
-const LEGACY_APP_NAME = 'WebPi';                 // old app name, still accepted on restore
-const SESSION_VERSION = 1;                       // version field in downloaded session files
-const PROJECT_ZIP_NAME = 'webagent-project.zip'; // default file name for 📦 ZIP downloads
-const SESSION_FILE_PREFIX = 'webagent-session-'; // prefix of downloaded session file names
-
-/* ---------- model & connection defaults ---------- */
-const DEFAULT_CONFIG = {
-  baseUrl: 'http://localhost:1234/v1',  // OpenAI-compatible server endpoint
-  api: 'openai-completions',            // API flavor
-  apiKey: 'apiKey',                     // API key (locally any non-empty string works)
-  model: 'qwen4-35b-a3b',               // model id sent to the server
-  contextWindow: 1048576,               // context window size in tokens
-  maxTokens: 262144,                    // max tokens the model may generate per reply
-  temperature: 0.7,
-  extraSystem: ''                       // extra instructions appended to the system prompt
-};
-const CONTEXT_WINDOW_MIN = 1024;        // lowest accepted context-window value
-const TEMPERATURE_MIN = 0;              // temperature clamps used by the settings form
-const TEMPERATURE_MAX = 2;
-
-/* ---------- agent loop & context management ---------- */
-const MAX_AGENT_STEPS = 40;             // safety limit: tool-loop iterations per user turn
-const TOOL_KEEP_FULL = 8;               // most recent tool results kept un-truncated in context
-const TOOL_TRUNCATE_AT = 400;           // older tool results are cut down to this many chars
-const TOOL_RESULT_DISPLAY_MAX = 4000;   // max chars shown in a tool card's result view
-const IMG_KEEP_FULL = 6;                // most recent agent-viewed images kept in context
-const IMG_TOKEN_EST = 1024;             // rough context-budget placeholder for one image part
-
-/* ---------- image attachments & vision ---------- */
-const IMAGE_EXTS = new Set(['png','jpg','jpeg','gif','webp','bmp','ico','svg']);
-const MAX_ATTACHMENTS = 8;              // max images attached per chat message
-const MAX_VIEW_IMAGE_BYTES = 15 * 1024 * 1024; // request-size guard for agent-viewed images
-
-/* ---------- web search / fetch tools (opt-in) ---------- */
-const WEB_TOOLS_ENABLED_DEFAULT = false; // web tools start disabled
-const WEB_SEARCH_TIMEOUT = 30000;       // ms before a web_search gives up
-const WEB_FETCH_TIMEOUT = 30000;        // ms before a web_fetch gives up
-const WEB_READER = 'https://r.jina.ai/'; // reader-proxy prefix (CORS-friendly fetching)
-const WEB_SEARCH_DEFAULT_RESULTS = 8;   // results requested when the model omits max_results
-const WEB_SEARCH_MIN_RESULTS = 1;
-const WEB_SEARCH_MAX_RESULTS = 12;      // hard cap on web_search results
-const WEB_FETCH_DEFAULT_CHARS = 20000;  // chars returned when the model omits max_chars
-const WEB_FETCH_MIN_CHARS = 500;
-const WEB_FETCH_MAX_CHARS = 100000;     // hard cap on web_fetch text length
-const WEB_PAGE_MAX_BYTES = 10 * 1024 * 1024; // direct fetch refuses pages larger than this
-
-/* ---------- file import limits ---------- */
-const IMPORT_MAX_FILES = 1000;          // max files collected when importing a folder
-const IMPORT_MAX_DEPTH = 8;             // max folder nesting depth when importing
-
-/* ---------- project-description heuristics ---------- */
-const DESC_STOP_WORDS = new Set([
-  'a','an','the','for','with','and','or','to','of','in','on','at','by','as','is','are','be',
-  'my','our','your','me','we','it','its','this','that','please','just','very','really',
-  'build','make','create','write','develop','implement','add','fix','update','change','remove',
-  'help','show','tell','explain','want','need','like','simple','basic','small','nice','new',
-  'app','application','project','site','website','page','tool','program','code','file','thing',
-  'hello','hi','hey','thanks','thank','can','should','would','could','let','lets','go'
-]);
-const GENERIC_FILE_NAMES = new Set(['index','main','script','app','style','styles','readme','src','test','tests','util','utils','lib','data','tmp','temp','home','start']);
-const PROJECT_WORDS = {
-  html: 'webapp', htm: 'webapp', js: 'javascript', mjs: 'javascript',
-  jsx: 'react', ts: 'typescript', tsx: 'react', css: 'styles', scss: 'styles',
-  py: 'python', md: 'docs', txt: 'notes', json: 'config', yaml: 'config',
-  yml: 'config', sh: 'scripts', rs: 'rust', go: 'golang', java: 'java'
-};
-const DESC_SLUG_MAX_LEN = 48;           // max length of the description slug in file names
-
-/* ---------- UI & layout defaults ---------- */
-const EDITOR_DEFAULT_TAB = 'editor';    // 'editor' or 'preview'
-const SPLIT_DEFAULT_PCT = 51;           // initial left-column width (%) — keep in sync with the --split CSS fallback
-const SPLIT_MIN_PCT = 20;               // splitter drag clamps (%)
-const SPLIT_MAX_PCT = 80;
-const SPLIT_STEP_PCT = 2;               // arrow-key resize step (%)
-const MOBILE_BREAKPOINT_PX = 980;       // at or below this width → single-column layout (keep in sync with the @media rules in the CSS, which also hide the tabs toggle)
-const CHAT_INPUT_MAX_HEIGHT_RATIO = 0.5; // chat box grows up to this fraction of viewport height
-const SCROLL_AUTOSCROLL_PX = 160;       // auto-scroll chat when within this many px of the bottom
-const TOAST_DURATION_MS = 3200;         // how long a toast stays visible
-const EDITOR_SAVE_DEBOUNCE_MS = 450;    // typing → save-to-file debounce
-const AUTOSAVE_DEBOUNCE_MS = 1200;      // mutation → localStorage autosave debounce
-
-/* ---------- localStorage keys ---------- */
-const LS_KEY = 'webagent.session.v1';   // autosaved session (chat + files)
-const LS_CFG = 'webagent.config.v1';    // saved settings
-const LS_SPLIT = 'webagent.split.v1';   // splitter position
-const LS_TABS = 'webagent.tabs.v1';     // forced tab-view switch
-// one-time migration of data saved under the old "webpi" keys:
-const LEGACY_KEY_MAP = [
-  [LS_KEY, 'webpi.session.v2'],
-  [LS_CFG, 'webpi.config.v2'],
-  [LS_SPLIT, 'webpi.split.v1']
-];
-
-/* ---------- prompt templates (📄 Templates menu) ---------- */
-const PROMPT_TEMPLATES = [
-  { label:'🌐 Explainer webpage', desc:'A sophisticated single-file page that explains any topic',
-    text:'Create a self-contained, single-file, responsive webpage that explains everything you know about [add topic here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'🧊 3D model webpage', desc:'Single-file page with a realistic 3D model',
-    text:'Create a self-contained, single-file, responsive webpage that has a realistic 3D model of [add details here]. Make the webpage attractive and sophisticated. Give it a professional theme and an option to switch to a light theme mode from a default dark mode. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'🛠️ Interactive tool', desc:'A small web utility — formatter, tester, converter…',
-    text:'Build a self-contained, single-file, responsive web tool that [describe the tool, e.g. a JSON formatter, color picker or regex tester]. Include input validation, error handling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'📊 Data dashboard', desc:'Charts and filters over your dataset',
-    text:'Create a self-contained, single-file, responsive webpage with an interactive dashboard that visualizes [describe the data or dataset]. Include charts with tooltips and legends, filters where useful, and a dark/light theme toggle. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'🚀 Landing page', desc:'Hero, features, pricing and contact sections',
-    text:'Create a modern, responsive landing page for [describe the product or project]. Include a hero, features, pricing and contact sections with smooth scrolling and a dark/light theme toggle. Make it attractive and sophisticated. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'🎮 Browser game', desc:'A polished single-file game with score and controls',
-    text:'Build a polished, self-contained, single-file browser game: [describe the game idea]. Include score tracking, restart and keyboard/mouse controls with attractive visuals. Use a descriptive, proper-cased single word to name the HTML file.' },
-  { label:'🔍 Code review', desc:'Find bugs, security and performance issues',
-    text:'Review the following code for bugs, security issues and performance problems, then suggest an improved version:\n\n[paste code here]\n\nExplain each change you recommend.' },
-  { label:'♻️ Refactor code', desc:'Cleaner naming, smaller functions, no duplication',
-    text:'Refactor the following code for clarity and maintainability — better naming, smaller functions and less duplication — while preserving its behavior. Explain what changed and why:\n\n[paste code here]' },
-  { label:'✅ Write unit tests', desc:'Cover edge cases and error paths',
-    text:'Write thorough unit tests for the following [function/module], covering edge cases and error paths. Add a short note explaining what each test verifies:\n\n[paste code here]' },
-  { label:'🐞 Debug help', desc:'Rank likely causes and how to verify them',
-    text:'Help me debug this problem. The expected behavior is [describe expected behavior], but instead [describe actual behavior]. Error messages:\n\n[paste error messages]\n\nList the most likely causes in order of probability and show how to verify each one.' },
-  { label:'⚡ Code generation', desc:'A [language] function/script with comments and examples',
-    text:'Write a [language] script/function that [describe the task]. Include clear comments, error handling and one usage example.' },
-  { label:'🩺 Medical record analysis', desc:'Summarize health records, flag concerns and questions for a clinician',
-    text:'Read the medical document at [file path, e.g. reports/lab-results.txt] and produce a clear, plain-language analysis. Include: a summary of the key findings, any values or statements that fall outside typical ranges (with the reference values you used), possible concerns or patterns across entries, and a list of questions worth asking a healthcare provider. Do not diagnose or recommend treatments — end with a reminder that this is an informational summary, not medical advice.' },
-  { label:'⚖️ Legal document review', desc:'Plain-language breakdown of a contract or agreement',
-    text:'Read the legal document at [file path, e.g. contracts/lease.txt] and explain it in plain language. Cover: what the document is and who the parties are, the key obligations and rights of each party, deadlines and renewal terms, unusual or one-sided clauses, potential risks, and anything that appears to be missing (e.g. termination, dispute resolution). Do not give legal advice — end with a reminder to consult a qualified attorney for anything binding.' },
-  { label:'📔 Journal insights', desc:'Patterns, themes and wellbeing signals across journal entries',
-    text:'Read my journal entries in [file path or folder, e.g. journal/] and reflect back what they reveal. Identify recurring themes, mood and energy patterns over time, coping strategies that seem to help, and any recurring obstacles or loops. Highlight notable quotes or turning points, and suggest gentle, practical reflections or next steps. Be warm and non-judgmental, and note that you are not a therapist.' },
-  { label:'📄 Document summary & insights', desc:'Structured analysis of any report, article or notes file',
-    text:'Read the document at [file path] and give me a structured analysis: an executive summary, the main points with supporting evidence, key facts/figures/quotes, contradictions or gaps, and actionable insights or recommended follow-ups. State your confidence and flag anything you could not verify from the document itself.' },
-  { label:'💰 Financial document analysis', desc:'Review statements, invoices or budgets for clarity and red flags',
-    text:'Read the financial document at [file path, e.g. statements/q3.csv or invoices/2024.txt] and analyze it. Summarize income and expenses (or charges/line items), highlight trends, anomalies, duplicates or errors, upcoming obligations, and anything that looks like a potential overcharge or subscription worth cancelling. Present totals as tables and end with a note that this is informational, not financial advice.' },
-];
-
-/* ============================================================
-   End of defaults block — application code below
-   ============================================================ */
+/* ★ All default settings & prompt templates (DEFAULT_CONFIG, PROMPT_TEMPLATES,
+     limits, localStorage keys, …) live in the <script> block in the document
+     <head>, at the very top of this file. */
 
 /* ---------------- helpers ---------------- */
 const $ = id => document.getElementById(id);
